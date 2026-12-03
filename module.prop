@@ -1,0 +1,6 @@
+id=thermal_manager
+name=温控管理
+version=v2.7
+versionCode=270
+author=ccdsp
+description=mi_thermald 温控与充电限流管理，支持场景锁定、温度阈值自动放开充电电流、高温 WiFi 断网修复，内置 WebUI 可视化编辑。

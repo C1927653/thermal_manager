@@ -1,0 +1,1177 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>温控编辑器</title>
+<style>
+  :root{
+    --bg:#0d1117; --bg2:#161b22; --bg3:#1f2630; --line:#2d333b;
+    --fg:#e6edf3; --dim:#8b949e; --acc:#3fb950; --acc2:#58a6ff;
+    --warn:#d29922; --err:#f85149;
+    /* 安全区：KSU WebView 里 env(safe-area-inset-*) 经常返回 0，
+       所以每个方向都配一个最小兜底值，由 max() 取大者。
+       JS 启动时若探到真实值更大，会覆盖这两个变量。 */
+    --sat: env(safe-area-inset-top, 0px);
+    --sab: env(safe-area-inset-bottom, 0px);
+    --sal: env(safe-area-inset-left, 0px);
+    --sar: env(safe-area-inset-right, 0px);
+    --sat-min: 30px;   /* 状态栏兜底高度 */
+    --sab-min: 8px;    /* 手势条兜底高度 */
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{
+    margin:0;padding:0;background:var(--bg);color:var(--fg);
+    font:14px/1.5 -apple-system,"HarmonyOS Sans SC","PingFang SC",system-ui,sans-serif;
+    padding-bottom:calc(90px + max(var(--sab), var(--sab-min)));
+  }
+  header{
+    position:sticky;top:0;z-index:20;background:rgba(13,17,23,.94);
+    backdrop-filter:blur(12px);border-bottom:1px solid var(--line);
+    /* edge-to-edge 下内容会画到状态栏下面，必须让位。
+       env() 在 KSU WebView 里常为 0，用 max() 兜底到 --sat-min，
+       否则只有 10px，标题被系统状态栏压住。 */
+    padding-top:calc(10px + max(var(--sat), var(--sat-min)));
+    padding-bottom:12px;
+    padding-left:calc(14px + var(--sal));
+    padding-right:calc(14px + var(--sar));
+    display:flex;align-items:center;gap:10px;
+  }
+  header h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.3px}
+  header .sub{font-size:11px;color:var(--dim);margin-left:auto;font-family:ui-monospace,monospace}
+  .card{background:var(--bg2);border:1px solid var(--line);border-radius:12px;margin:12px;overflow:hidden}
+  .card h2{
+    font-size:12px;margin:0;padding:10px 14px;color:var(--dim);
+    font-weight:600;letter-spacing:.8px;text-transform:uppercase;
+    border-bottom:1px solid var(--line);background:var(--bg3);
+    display:flex;align-items:center;gap:8px;
+  }
+  .card h2 .badge{
+    margin-left:auto;font-size:10px;padding:2px 7px;border-radius:6px;
+    background:var(--line);color:var(--dim);text-transform:none;letter-spacing:0;
+  }
+  .body{padding:12px 14px}
+  .row{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid rgba(45,51,59,.5)}
+  .row:last-child{border-bottom:none}
+  .row .k{color:var(--dim);font-size:12px;min-width:92px;flex-shrink:0}
+  .row .v{font-family:ui-monospace,Menlo,monospace;font-size:13px;word-break:break-all;flex:1}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .stat{background:var(--bg3);border-radius:9px;padding:9px 10px}
+  .stat .lbl{font-size:10px;color:var(--dim);letter-spacing:.4px}
+  .stat .num{font-size:17px;font-weight:600;font-family:ui-monospace,Menlo,monospace;margin-top:2px}
+  .ok{color:var(--acc)} .hot{color:var(--warn)} .bad{color:var(--err)}
+  button{
+    font:inherit;border:1px solid var(--line);background:var(--bg3);color:var(--fg);
+    padding:8px 13px;border-radius:8px;cursor:pointer;transition:.15s;
+  }
+  button:active{transform:scale(.97);background:var(--line)}
+  button.pri{background:#238636;border-color:#2ea043;font-weight:600}
+  button.pri:active{background:#2ea043}
+  button.sm{padding:5px 10px;font-size:12px;border-radius:6px}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  select,input[type=text]{
+    font:inherit;background:var(--bg);color:var(--fg);border:1px solid var(--line);
+    border-radius:8px;padding:8px 10px;width:100%;outline:none;
+  }
+  select:focus,input:focus{border-color:var(--acc2)}
+  .field{margin-bottom:10px}
+  .field label{display:block;font-size:11px;color:var(--dim);margin-bottom:5px;letter-spacing:.4px}
+  .toolbar{display:flex;gap:8px;flex-wrap:wrap;margin:12px}
+  .toolbar button{flex:1;min-width:88px}
+  .sec-list{max-height:220px;overflow-y:auto}
+  .sec-item{
+    padding:9px 12px;border-bottom:1px solid rgba(45,51,59,.5);cursor:pointer;
+    font-size:13px;font-family:ui-monospace,Menlo,monospace;transition:.12s;
+  }
+  .sec-item:active{background:var(--bg3)}
+  .sec-item.on{background:#1f3a52;border-left:3px solid var(--acc2);padding-left:9px}
+  .toast{
+    position:fixed;left:50%;bottom:calc(100px + max(var(--sab), var(--sab-min)));
+    transform:translateX(-50%) translateY(20px);
+    background:#1f2630;border:1px solid var(--line);color:var(--fg);
+    padding:10px 18px;border-radius:10px;font-size:13px;z-index:100;
+    opacity:0;pointer-events:none;transition:.25s;max-width:86vw;text-align:center;
+    box-shadow:0 8px 24px rgba(0,0,0,.5);
+  }
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+  .toast.err{border-color:#6e2b2b;background:#3a1a1a;color:#ffa198}
+  .toast.ok{border-color:#2ea043;background:#12281a;color:#7ee787}
+  .fab{
+    position:fixed;right:calc(16px + var(--sar));
+    bottom:calc(22px + max(var(--sab), var(--sab-min)));
+    z-index:50;width:54px;height:54px;border-radius:50%;
+    background:#238636;border:1px solid #2ea043;color:#fff;font-size:20px;
+    display:flex;align-items:center;justify-content:center;cursor:pointer;
+    box-shadow:0 6px 20px rgba(35,134,54,.45);
+  }
+  .fab:active{transform:scale(.94)}
+  .empty{color:var(--dim);text-align:center;padding:24px;font-size:13px}
+  .kv-edit{display:flex;gap:6px;align-items:flex-start;margin-bottom:12px;flex-wrap:wrap}
+  .kv-edit .kn{font-family:ui-monospace,Menlo,monospace;font-size:12.5px;color:var(--acc2);min-width:72px;flex-shrink:0;padding-top:7px}
+  .kv-edit input{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}
+  /* 每项右侧的中文说明 */
+  .kv-desc{flex-basis:100%;font-size:11px;line-height:1.65;color:var(--dim);
+           padding:5px 9px;background:var(--bg3);border-radius:6px;
+           border-left:2px solid var(--line);margin-top:-4px}
+  .kv-desc b{color:var(--acc);font-weight:600}
+  .kv-desc .unit{color:var(--warn);font-family:ui-monospace,Menlo,monospace;font-size:10.5px}
+  /* 段说明横幅 */
+  .sec-hint{font-size:11.5px;line-height:1.7;color:var(--dim);
+            background:var(--bg3);padding:8px 11px;border-radius:8px;
+            border-left:3px solid var(--acc2);margin-bottom:12px}
+  .sec-hint b{color:var(--acc2)}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--acc);display:inline-block;margin-right:5px}
+  .dot.off{background:var(--dim)}
+  .dot.err{background:var(--err)}
+  #log{
+    font-family:ui-monospace,Menlo,monospace;font-size:11px;line-height:1.6;
+    background:#0a0d11;border-radius:8px;padding:9px;max-height:170px;overflow-y:auto;
+    white-space:pre-wrap;word-break:break-all;color:var(--dim);
+  }
+  #log .e{color:var(--err)}
+  #log .s{color:var(--acc)}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>温控编辑器</h1>
+  <span class="sub" id="hdr">检测中…</span>
+</header>
+
+<div class="card">
+  <h2>实时状态 <span class="badge" id="live-badge"><span class="dot off"></span>待刷新</span></h2>
+  <div class="body">
+    <div class="grid2">
+      <div class="stat"><div class="lbl">电池温度</div><div class="num" id="s-temp">--</div></div>
+      <div class="stat"><div class="lbl">充电电流</div><div class="num" id="s-cur">--</div></div>
+      <div class="stat"><div class="lbl">设定电流 CCC</div><div class="num" id="s-ccc">--</div></div>
+      <div class="stat"><div class="lbl">电量</div><div class="num" id="s-soc">--</div></div>
+      <div class="stat"><div class="lbl">输入限流 IIL</div><div class="num" id="s-iil">--</div></div>
+      <div class="stat"><div class="lbl">temp_aware</div><div class="num" id="s-ta">--</div></div>
+    </div>
+    <div class="row"><span class="k">场景 sconfig</span><span class="v" id="s-sc">--</span></div>
+    <div class="row"><span class="k">充电器温度</span><span class="v" id="s-ct">--</span></div>
+    <div class="row"><span class="k">充电状态</span><span class="v" id="s-st">--</span></div>
+    <div class="row" style="gap:8px">
+      <button class="sm" onclick="refresh(true)">刷新</button>
+      <button class="sm" onclick="toggleAuto()" id="btn-auto">自动刷新 开</button>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>快捷开关</h2>
+  <div class="body">
+    <div class="field">
+      <label>temp_aware（9=平台接管，锁输入电流；0=放开）</label>
+      <div style="display:flex;gap:8px">
+        <button class="sm pri" onclick="setTA(0)" style="flex:1">放开 (0)</button>
+        <button class="sm" onclick="setTA(9)" style="flex:1">恢复 (9)</button>
+      </div>
+    </div>
+    <div class="field" style="margin-bottom:0">
+      <label>温控场景 sconfig</label>
+      <div style="display:flex;gap:8px">
+        <select id="sc-sel" style="flex:1">
+          <option value="0">0 · normal</option>
+          <option value="15">15 · camera</option>
+          <option value="50" selected>50 · per-normal</option>
+          <option value="900">900 · newcharger</option>
+        </select>
+        <button class="sm" onclick="setSC()">切换</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>温度阈值 <span class="badge" id="th-badge">--</span></h2>
+  <div class="body">
+    <div style="font-size:11.5px;color:var(--dim);line-height:1.7;margin-bottom:12px">
+      低于<strong style="color:var(--acc)">不放开温度</strong>：放开充电限流（全速充）。<br>
+      高于<strong style="color:var(--err)">放开温度</strong>：收回限流（交回平台温控）。<br>
+      两者之间为回差带，保持当前状态不动，避免临界点反复切换。
+    </div>
+
+    <div class="field">
+      <label>不放开温度（低于它才放开）&nbsp;<span style="color:var(--dim)">范围 25.0~45.0°C</span></label>
+      <div style="display:flex;gap:8px;align-items:center">
+        <input type="range" id="th-close" min="25" max="45" step="0.5" value="42"
+               oninput="onSlide('close')" style="flex:1;padding:0">
+        <input type="text" id="th-close-v" value="42.0" readonly
+               style="width:74px;text-align:center;font-family:ui-monospace,monospace">
+      </div>
+    </div>
+
+    <div class="field" style="margin-bottom:12px">
+      <label>放开温度（高于它才收回）&nbsp;<span style="color:var(--dim)">范围 25.0~47.0°C</span></label>
+      <div style="display:flex;gap:8px;align-items:center">
+        <input type="range" id="th-open" min="25" max="47" step="0.5" value="44"
+               oninput="onSlide('open')" style="flex:1;padding:0">
+        <input type="text" id="th-open-v" value="44.0" readonly
+               style="width:74px;text-align:center;font-family:ui-monospace,monospace">
+      </div>
+    </div>
+
+    <div style="font-size:11px;color:var(--dim);line-height:1.6;margin-bottom:12px;
+                background:var(--bg3);padding:8px 10px;border-radius:8px">
+      当前窗口：<strong id="th-range" style="color:var(--acc2)">--</strong>
+    </div>
+
+    <div style="display:flex;gap:8px">
+      <button class="sm pri" onclick="thSave()" style="flex:1">保存阈值</button>
+      <button class="sm" onclick="thReload()">重新读取</button>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>temp_aware 守护 <span class="badge" id="dm-badge"><span class="dot off"></span>未知</span></h2>
+  <div class="body">
+    <div style="font-size:11.5px;color:var(--dim);line-height:1.65;margin-bottom:10px">
+      驱动会周期性把 temp_aware 改回 9，一次性写入持续不了多久。
+      开启守护后后台每 5 秒自动回写低位（实际写 1，因为 0 是驱动保留值），保证输入限流不被死锁。
+    </div>
+    <div style="display:flex;gap:8px">
+      <button class="sm pri" onclick="dmStart()" style="flex:1">启动守护</button>
+      <button class="sm" onclick="dmStop()" style="flex:1">停止守护</button>
+      <button class="sm" onclick="dmStatus()">查状态</button>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>配置文件 <span class="badge" id="cfg-badge">0</span></h2>
+  <div class="body">
+    <select id="cfg-sel" onchange="loadSections()"></select>
+  </div>
+</div>
+
+<div class="card">
+  <h2>配置段</h2>
+  <div class="sec-list" id="sec-list"><div class="empty">请先选择配置文件</div></div>
+</div>
+
+<div class="card">
+  <h2>键值编辑 <span class="badge" id="sec-badge">未选择</span></h2>
+  <div class="body" id="kv-body">
+    <div class="empty">请先选择配置段</div>
+  </div>
+</div>
+
+<div class="toolbar">
+  <button onclick="doBackup()">备份</button>
+  <button onclick="doRestore()">还原</button>
+  <button onclick="doVerify()">校验</button>
+</div>
+<div class="toolbar">
+  <button class="pri" onclick="doApply()" style="flex:1">推送到设备并重启温控</button>
+</div>
+
+<div class="card">
+  <h2>配置项说明 <span class="badge"><button class="sm" onclick="toggleDoc()" id="doc-btn" style="padding:2px 10px;font-size:10px">展开</button></span></h2>
+  <div class="body" id="doc-body" style="display:none;font-size:12.5px;line-height:1.75;color:var(--dim)">
+
+    <div style="background:var(--bg3);padding:9px 11px;border-radius:8px;margin-bottom:14px;font-size:11.5px;line-height:1.7">
+      温度单位统一为<strong style="color:var(--acc)">毫摄氏度</strong>：
+      <code>42000</code> = 42.000°C。<br>
+      段内每行是 <code>键 &lt;Tab&gt; 值</code>，多个值用空格或 Tab 分隔，<strong>不是逗号</strong>。
+    </div>
+
+    <div style="margin-bottom:16px">
+      <strong style="color:var(--fg);font-size:13px">一、通用字段</strong>
+      <table style="width:100%;border-collapse:collapse;margin-top:8px;font-size:11.5px">
+        <tr style="color:var(--fg)"><th style="text-align:left;padding:5px 6px;border-bottom:1px solid var(--line)">字段</th><th style="text-align:left;padding:5px 6px;border-bottom:1px solid var(--line)">含义</th></tr>
+        <tr><td style="padding:5px 6px"><code>algo_type</code></td><td style="padding:5px 6px">算法类型：<code>monitor</code> 超温就压 / <code>ss</code> 多传感器加权 / <code>sic</code> 闭环电流 / <code>simulated</code> / <code>Virtual</code>。<strong>不要改</strong>，改了 mi_thermald 不认</td></tr>
+        <tr><td style="padding:5px 6px"><code>sensor</code></td><td style="padding:5px 6px">温度来源：<code>VIRTUAL-SENSOR0</code> / <code>VIRTUAL-SENSOR-NEWCHARGER</code> / <code>BAT_SOC</code> / <code>TEMP_AWARE</code> / <code>flash_therm</code></td></tr>
+        <tr><td style="padding:5px 6px"><code>device</code></td><td style="padding:5px 6px">被控设备：<code>battery</code> / <code>cpu3</code> / <code>cpu7</code> / <code>gpu</code> / <code>wifi_limit</code> / <code>temp_state</code> / <code>thermal_max_brightness</code> / <code>thermal_fcc_override</code> … 改了作用对象就变，一般不动</td></tr>
+        <tr><td style="padding:5px 6px"><code>polling</code></td><td style="padding:5px 6px">采样间隔（毫秒），通常 2000。改小更灵敏但更耗电</td></tr>
+        <tr><td style="padding:5px 6px"><code>reverse</code></td><td style="padding:5px 6px">逻辑取反，<code>1</code> 表示越界反而放开，特殊场景用</td></tr>
+      </table>
+    </div>
+
+    <div style="margin-bottom:16px">
+      <strong style="color:var(--fg);font-size:13px">二、核心三兄弟 trig / clr / target</strong>
+      <div style="margin-top:8px;background:var(--bg3);padding:9px 11px;border-radius:8px;font-size:11.5px">
+        <code>trig</code> 触发阈值（升序，温度爬上去就压）<br>
+        <code>clr</code> 解除阈值（升序，必须比 trig 低）<br>
+        <code>target</code> 每个档位的输出值<br>
+      </div>
+      <div style="margin-top:9px;font-size:11.5px;line-height:1.8">
+        温度升到 <code>trig[0]</code> → 输出 <code>target[0]</code>；<br>
+        继续升到 <code>trig[1]</code> → 输出 <code>target[1]</code>；<br>
+        回落时<strong>不</strong>是跌破 trig 就解除，必须跌破 <code>clr[i]</code> 才降一档——这就是<strong style="color:var(--acc)">回差</strong>。
+      </div>
+      <div style="margin-top:10px;background:var(--bg3);padding:9px 11px;border-radius:8px;font-size:11px;line-height:1.75;font-family:ui-monospace,monospace;overflow-x:auto">
+trig    38000  40000  41000<br>
+clr     36000  38000  39000<br>
+target  4500   4000   3500
+      </div>
+      <div style="margin-top:9px;font-size:11.5px;line-height:1.8">
+        37.5°C → 4500mA；升到 38.1°C → 4000mA；<br>
+        回落到 37.9°C → <strong style="color:var(--warn)">仍是 4000mA</strong>（未跌破 clr[1]=38000）；<br>
+        回落到 35.9°C → 才回到 4500mA。
+      </div>
+      <div style="margin-top:11px;border-left:3px solid var(--err);padding-left:10px;font-size:11.5px;line-height:1.85">
+        <strong style="color:var(--err)">改这一组必须满足（否则该段静默失效）：</strong><br>
+        ① <code>trig</code> / <code>clr</code> / <code>target</code> 三者<strong>个数必须相等</strong><br>
+        ② <code>trig</code> 严格升序&nbsp;&nbsp;③ <code>clr</code> 严格升序<br>
+        ④ 每一位 <code>clr[i] &lt; trig[i]</code>（回差为正）<br>
+        ⑤ 首尾不能越出设备合理范围
+      </div>
+    </div>
+
+    <div style="margin-bottom:16px">
+      <strong style="color:var(--fg);font-size:13px">三、target 的单位（随 device 变）</strong>
+      <table style="width:100%;border-collapse:collapse;margin-top:8px;font-size:11.5px">
+        <tr style="color:var(--fg)"><th style="text-align:left;padding:5px 6px;border-bottom:1px solid var(--line)">device</th><th style="text-align:left;padding:5px 6px;border-bottom:1px solid var(--line)">target 单位</th><th style="text-align:left;padding:5px 6px;border-bottom:1px solid var(--line)">含义</th></tr>
+        <tr><td style="padding:5px 6px"><code>battery</code></td><td style="padding:5px 6px">mA</td><td style="padding:5px 6px">充电电流上限，改大充更快。本机型实测上限约 6600</td></tr>
+        <tr><td style="padding:5px 6px"><code>cpu3</code> / <code>cpu7</code> / <code>gpu</code></td><td style="padding:5px 6px">kHz</td><td style="padding:5px 6px">频率上限。<code>1</code>=关核，<code>0</code>=不限</td></tr>
+        <tr><td style="padding:5px 6px"><code>wifi_limit</code></td><td style="padding:5px 6px">等级</td><td style="padding:5px 6px">WiFi 发射等级，越小越弱</td></tr>
+        <tr><td style="padding:5px 6px"><code>thermal_max_brightness</code></td><td style="padding:5px 6px">0~255</td><td style="padding:5px 6px">屏幕最大亮度</td></tr>
+        <tr><td style="padding:5px 6px"><code>temp_state</code></td><td style="padding:5px 6px">1~9</td><td style="padding:5px 6px">平台温控档位。<strong style="color:var(--err)">9 会硬件锁死 1.6A</strong>，写 1 才是放开（写 0 无效）</td></tr>
+        <tr><td style="padding:5px 6px"><code>thermal_fcc_override</code></td><td style="padding:5px 6px">mA</td><td style="padding:5px 6px">FCC 恒流值，SIC 段专用</td></tr>
+      </table>
+    </div>
+
+    <div style="margin-bottom:16px">
+      <strong style="color:var(--fg);font-size:13px">四、sic 专有字段（SIC-BAT 段）</strong>
+      <table style="width:100%;border-collapse:collapse;margin-top:8px;font-size:11.5px">
+        <tr><td style="padding:5px 6px;width:52px"><code>max</code></td><td style="padding:5px 6px">FCC 上限数组（mA），每档能给的最高电流</td></tr>
+        <tr><td style="padding:5px 6px"><code>min</code></td><td style="padding:5px 6px">FCC 下限数组（mA），保底值。设太低等于没放开</td></tr>
+        <tr><td style="padding:5px 6px"><code>ks</code></td><td style="padding:5px 6px">比例增益，越大反应越猛，易震荡</td></tr>
+        <tr><td style="padding:5px 6px"><code>ki</code></td><td style="padding:5px 6px">积分增益，消除稳态误差，过大会超调</td></tr>
+        <tr><td style="padding:5px 6px"><code>kc</code></td><td style="padding:5px 6px">微分/钳位增益，抑制振荡</td></tr>
+        <tr><td style="padding:5px 6px"><code>proportion</code></td><td style="padding:5px 6px">比例系数开关，1 启用</td></tr>
+      </table>
+      <div style="margin-top:8px;font-size:11.5px;color:var(--warn)">
+        <code>ks</code>/<code>ki</code>/<code>kc</code> 是 PID 参数，不懂控制理论别动。改 <code>max</code> 和 <code>min</code> 就够了。
+      </div>
+    </div>
+
+    <div style="margin-bottom:16px">
+      <strong style="color:var(--fg);font-size:13px">五、ss 专有字段</strong>
+      <div style="margin-top:7px;font-size:11.5px;line-height:1.85">
+        <code>sensors</code> 参与加权的传感器列表<br>
+        <code>weight</code> 各自权重，与 sensors 一一对应<br>
+        <code>weight_sum</code> 权重总和，<strong>必须等于 weight 之和</strong>，算错该段失效<br>
+        <code>compensation</code> 补偿偏移量
+      </div>
+    </div>
+
+    <div style="margin-bottom:16px">
+      <strong style="color:var(--fg);font-size:13px">六、主要段用途</strong>
+      <table style="width:100%;border-collapse:collapse;margin-top:8px;font-size:11.5px">
+        <tr style="color:var(--fg)"><th style="text-align:left;padding:5px 6px;border-bottom:1px solid var(--line)">段</th><th style="text-align:left;padding:5px 6px;border-bottom:1px solid var(--line)">作用</th></tr>
+        <tr><td style="padding:5px 6px"><code>MONITOR-BAT</code></td><td style="padding:5px 6px">电池温度→充电电流，改 <code>target</code> 提电流</td></tr>
+        <tr><td style="padding:5px 6px"><code>SIC-BAT</code></td><td style="padding:5px 6px">闭环电流调节，改 <code>max</code>/<code>min</code></td></tr>
+        <tr><td style="padding:5px 6px"><code>MONITOR-CCC</code></td><td style="padding:5px 6px">温度→CPU 频率，解除降频</td></tr>
+        <tr><td style="padding:5px 6px"><code>MONITOR-GPU</code></td><td style="padding:5px 6px">温度→GPU 频率，游戏掉帧改这里</td></tr>
+        <tr><td style="padding:5px 6px"><code>MONITOR-BACKLIGHT</code></td><td style="padding:5px 6px">温度→屏幕亮度</td></tr>
+        <tr><td style="padding:5px 6px"><code>WIFI-LIMIT</code></td><td style="padding:5px 6px">温度→WiFi，高温断流改这里</td></tr>
+        <tr><td style="padding:5px 6px"><code>MONITOR-TEMP_STATE</code></td><td style="padding:5px 6px">温度→平台温控档位，核心开关</td></tr>
+        <tr><td style="padding:5px 6px"><code>MONITOR-WIRELESS</code></td><td style="padding:5px 6px">无线充电限流</td></tr>
+        <tr><td style="padding:5px 6px"><code>MONITOR-BOOST_LIMIT</code></td><td style="padding:5px 6px">性能加速限制，跑分被限改这里</td></tr>
+        <tr><td style="padding:5px 6px"><code>VIRTUAL-SENSOR-*</code></td><td style="padding:5px 6px">虚拟温度合成，ss 加权用</td></tr>
+      </table>
+    </div>
+
+    <div style="margin-bottom:16px">
+      <strong style="color:var(--fg);font-size:13px">七、文件格式（明文/密文）</strong>
+      <div style="margin-top:7px;font-size:11.5px;line-height:1.85">
+        绝大多数 <code>.conf</code> 是 <strong>AES-128-CBC 密文</strong>，直接编辑会损坏。<br>
+        <code>thermal-chg-only.conf</code> 是<strong>明文</strong>（2103 字节，首字节 <code>0x5b</code>）。<br>
+        判断命令：<code>thermalcrypt chk &lt;文件&gt;</code> → cipher / plain。<br>
+        <code>thermalctl.sh set</code> 会自动判断并按原格式回写。
+      </div>
+      <div style="margin-top:9px;border-left:3px solid var(--err);padding-left:10px;font-size:11.5px;line-height:1.8">
+        <strong style="color:var(--err)">绝对不要</strong>把明文加密、或把密文当明文改。
+        后果是 <code>decrypt.txt</code> 停在 0 字节、全部温控失效（含 WiFi 修复）。
+      </div>
+    </div>
+
+    <div>
+      <strong style="color:var(--fg);font-size:13px">八、改完必须四步</strong>
+      <div style="margin-top:7px;background:var(--bg3);padding:9px 11px;border-radius:8px;font-size:11px;line-height:1.9;font-family:ui-monospace,monospace;overflow-x:auto">
+chattr -i /data/vendor/thermal/config/*.conf<br>
+cp /sdcard/thcfg/*.conf /data/vendor/thermal/config/<br>
+chown root:system /data/vendor/thermal/config/*.conf<br>
+chmod 0644 /data/vendor/thermal/config/*.conf<br>
+chcon u:object_r:thermal_data_file:s0 -R /data/vendor/thermal<br>
+chattr +i /data/vendor/thermal/config/*.conf
+      </div>
+      <div style="margin-top:9px;font-size:11.5px;line-height:1.8">
+        <strong style="color:var(--warn)">SELinux 那步最关键</strong>：上下文不对时 mi_thermald 读不到文件，
+        不报错不崩溃，只是静默跳过。现象是“改了完全没反应”。<br>
+        然后 <code>stop mi_thermald; start mi_thermald</code>。
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<div class="card">
+  <h2>使用说明 <span class="badge"><button class="sm" onclick="toggleHelp()" id="help-btn" style="padding:2px 10px;font-size:10px">展开</button></span></h2>
+  <div class="body" id="help-body" style="display:none;font-size:12.5px;line-height:1.75;color:var(--dim)">
+    <div style="margin-bottom:12px">
+      <strong style="color:var(--fg)">这是什么</strong><br>
+      管理手机温控与充电限流的模块。修改的是 mi_thermald 的加密配置，
+      可修复高温 WiFi 断网、放开充电电流。
+    </div>
+
+    <div style="margin-bottom:12px">
+      <strong style="color:var(--fg)">怎么用</strong><br>
+      1. 先看「实时状态」确认当前温度与充电电流<br>
+      2. 在「温度阈值」拖两个滑块，设好不放开/放开温度，点保存<br>
+      3. 在「temp_aware 守护」点启动守护，之后会自动按温度切换<br>
+      4. 想改具体温控表，在「配置文件」选文件 → 选段 → 改值点存<br>
+      5. 改完点底部「推送到设备并重启温控」生效<br>
+      不熟悉字段含义？展开上方的「<strong style="color:var(--acc2)">配置项说明</strong>」，
+      每个字段右侧也都有中文提示。
+    </div>
+
+    <div style="margin-bottom:12px">
+      <strong style="color:var(--fg)">温度阈值怎么设</strong><br>
+      <code style="color:var(--acc2)">不放开温度</code>（可设 25.0~45.0°C）：
+      温度低于它才放开限流、全速充电。<br>
+      <code style="color:var(--acc2)">放开温度</code>（可设 25.0~47.0°C）：
+      温度高于它收回放开，交回平台温控。<br>
+      两者之间是<strong>回差带</strong>，保持当前状态不动，避免临界点反复切换。<br>
+      必须满足<strong>不放开 &lt; 放开</strong>，否则保存会被拒绝。<br>
+      默认：不放开 42.0°C、放开 44.0°C。
+      即 42°C 以下全速充，42~44°C 保持，44°C 以上收回。
+    </div>
+
+    <div style="margin-bottom:12px">
+      <strong style="color:var(--fg)">为什么充电没变快</strong><br>
+      两个常见原因，都不是模块失效：<br>
+      ① <strong>电量 >90%</strong>：进入恒压收尾，电压接近 4.43V 上限，
+      电流自然衰减，此时限流已放开也没用。<br>
+      ② <strong>充电头功率不够</strong>：PD 契约只给到 2.5A，
+      模块无法凭空提升。<br>
+      验证请在<strong>电量 60% 以下</strong>做测试。
+    </div>
+
+    <div style="margin-bottom:12px">
+      <strong style="color:var(--fg)">实时状态字段</strong><br>
+      <code>电池温度</code> 电池自身温度<br>
+      <code>充电电流</code> 实际流入电池的电流（负值为充电）<br>
+      <code>设定电流 CCC</code> 温控允许的上限<br>
+      <code>输入限流 IIL</code> USB 输入侧限制，1.6A 说明被平台锁死<br>
+      <code>temp_aware</code> 平台温控档位，9 最高（锁得最死）
+    </div>
+
+    <div style="margin-bottom:12px">
+      <strong style="color:var(--fg)">备份与恢复</strong><br>
+      改任何东西前先点「备份」。改坏了点「还原」回到上一次备份状态。
+      备份存在 <code>/data/adb/thermal-manager/backup</code>。
+    </div>
+
+    <div style="margin-bottom:12px">
+      <strong style="color:var(--fg)">安全提醒</strong><br>
+      温度阈值别设太高。电池长期 45°C 以上充电会加速老化，
+      夏天环境温度高时建议把不放开温度调回 40°C 以下。
+    </div>
+
+    <div>
+      <strong style="color:var(--fg)">出问题怎么办</strong><br>
+      看底部「调试日志」中的红色行，会显示具体哪条命令失败。
+      彻底重置：卸载模块重启，配置会自动回落到官方原厂。
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>调试日志 <span class="badge"><button class="sm" onclick="clearLog()" style="padding:2px 8px;font-size:10px">清空</button></span></h2>
+  <div class="body"><div id="log">等待操作…</div></div>
+</div>
+
+<div class="fab" onclick="doApply()">↑</div>
+<div class="toast" id="toast"></div>
+
+<script>
+/* ============================================================
+ * 配置字段中文说明表（WebUI 用）
+ * ------------------------------------------------------------
+ * 结构：KEY_INFO[键名] = { t: 简短说明, u: 单位/取值范围 }
+ * 未收录的自定义键会显示「自定义字段」。
+ *
+ * 按 device 区分的 target 说明见 DEVICE_INFO。
+ * ============================================================ */
+var KEY_INFO = {
+  algo_type: {
+    t: '算法类型，决定这一段怎么算。改了 mi_thermald 不认该段',
+    u: 'monitor 超温就压 / ss 多传感器加权 / sic 闭环电流 / simulated / Virtual'
+  },
+  sensor: {
+    t: '温度来源。决定拿哪个温度做判断',
+    u: 'VIRTUAL-SENSOR0 / VIRTUAL-SENSOR-NEWCHARGER / BAT_SOC / TEMP_AWARE / flash_therm'
+  },
+  sensors: {
+    t: '参与加权的多个传感器（ss 类型专用）',
+    u: '空格分隔的传感器名列表'
+  },
+  device: {
+    t: '被控制的设备节点。改了作用对象就变，一般不动',
+    u: 'battery / cpu3 / cpu7 / gpu / wifi_limit / temp_state / thermal_max_brightness …'
+  },
+  polling: {
+    t: '采样间隔。改小更灵敏但更耗电',
+    u: '毫秒，通常 2000'
+  },
+  reverse: {
+    t: '逻辑取反。1 表示越界反而放开，特殊场景用',
+    u: '0 正常 / 1 取反'
+  },
+  path: {
+    t: '虚拟传感器的 sysfs 路径（Virtual 类型专用）',
+    u: '文件路径'
+  },
+  trig: {
+    t: '触发阈值，必须严格升序。温度爬到某个值就压到对应 target',
+    u: '毫摄氏度，升序，个数需与 clr/target 相同'
+  },
+  clr: {
+    t: '解除阈值，必须严格升序且每一位小于 trig（回差）。温度跌破才降档',
+    u: '毫摄氏度，升序，每位需 < 对应 trig'
+  },
+  target: {
+    t: '每个温度档位对应的输出值。单位随 device 变化，见右侧提示',
+    u: 'mA（battery）/ kHz（cpu）/ 0~255（亮度）/ 1~9（temp_state）'
+  },
+  max: {
+    t: 'FCC 电流上限，每个档位能给的最高电流（sic 专用）',
+    u: 'mA，如 15600 = 15.6A'
+  },
+  min: {
+    t: 'FCC 电流下限，保底值。设太低等于没放开（sic 专用）',
+    u: 'mA，如 3000 = 3A'
+  },
+  ks: {
+    t: 'PID 比例增益。越大反应越猛，过大会震荡。不懂控制理论别动',
+    u: '整数'
+  },
+  ki: {
+    t: 'PID 积分增益。消除稳态误差，过大会超调。不懂控制理论别动',
+    u: '整数'
+  },
+  kc: {
+    t: 'PID 微分/钳位增益。抑制振荡。不懂控制理论别动',
+    u: '整数'
+  },
+  proportion: {
+    t: '比例系数开关（sic 专用）',
+    u: '0 关闭 / 1 启用'
+  },
+  weight: {
+    t: '各传感器权重，与 sensors 一一对应（ss 专用）',
+    u: '空格分隔，需与 sensors 个数相同'
+  },
+  weight_sum: {
+    t: '权重总和，必须等于 weight 之和，算错该段失效（ss 专用）',
+    u: '整数'
+  },
+  compensation: {
+    t: '温度补偿偏移量（ss 专用）',
+    u: '毫摄氏度'
+  }
+};
+
+/* device → target 单位与含义 */
+var DEVICE_INFO = {
+  battery:               { u: 'mA',     t: '充电电流上限。改大充更快更热，本机型实测上限约 6600' },
+  cpu0:                  { u: 'kHz',    t: '小核频率上限。0=不限，1=关核' },
+  cpu3:                  { u: 'kHz',    t: '中核频率上限。0=不限，1=关核' },
+  cpu7:                  { u: 'kHz',    t: '大核频率上限。0=不限，1=关核' },
+  gpu:                   { u: 'kHz',    t: 'GPU 频率上限。游戏掉帧改这里' },
+  wifi_limit:            { u: '等级',   t: 'WiFi 发射等级，越小越弱。高温断流改这里' },
+  thermal_max_brightness:{ u: '0~255',  t: '屏幕最大亮度。高温变暗改这里' },
+  temp_state:            { u: '1~9',    t: '平台温控档位。9 会硬件锁死充电到 1.6A，写 1 才是放开' },
+  thermal_fcc_override:  { u: 'mA',     t: 'FCC 恒流值（SIC 段专用）' },
+  torch_level:           { u: '等级',   t: '手电筒亮度等级' },
+  torch_limit:           { u: '等级',   t: '手电筒电流限制' },
+  boost_limit:           { u: '等级',   t: '性能加速限制。跑分被限改这里' },
+  wireless_charge:       { u: 'mA',     t: '无线充电电流上限' },
+  modem_limit:           { u: '等级',   t: '基带功耗限制' },
+  modem_level:           { u: '等级',   t: '基带档位' },
+  poor_modem_limit:      { u: '等级',   t: '弱信号基带限制' },
+  flash_therm:           { u: '等级',   t: '闪光灯温度保护' },
+  market_download_limit: { u: '等级',   t: '应用商店下载限速' },
+  lmh_cpu7:              { u: 'kHz',    t: 'LMH 大核硬件降频点' }
+};
+
+/* 段名关键词 → 该段的用途说明 */
+var SECTION_INFO = {
+  'MONITOR-BAT':        '电池温度→充电电流。想充更快改这里的 target',
+  'SIC-BAT':            '闭环电流调节，比 monitor 更精细。改 max/min 提电流',
+  'MONITOR-CCC':        '电池温度→CPU 频率。解除被降频改这里',
+  'MONITOR-GPU':        '温度→GPU 频率。游戏掉帧改这里',
+  'MONITOR-BACKLIGHT':  '温度→屏幕最大亮度。高温变暗改这里',
+  'MONITOR-BCL':        '背光电流限制',
+  'WIFI-LIMIT':         '温度→WiFi。高温断网断流改这里（本模块核心修复点）',
+  'MONITOR-TEMP_STATE': '温度→平台温控档位。整个温控的总开关，最关键的段',
+  'MONITOR-WIRELESS':   '无线充电限流。无线充慢改这里',
+  'MONITOR-FLASH':      '闪光灯温度保护',
+  'TORCH-LIMIT':        '手电筒亮度限制',
+  'MONITOR-TORCH':      '手电筒温度限制',
+  'PARALLEL-TO-SERIAL': '双电芯并联转串联切换',
+  'MONITOR-BOOST':      '性能加速限制。跑分被锁改这里',
+  'BOOST_LIMIT':        '性能加速限制。跑分被锁改这里',
+  'VIRTUAL-SENSOR':     '虚拟温度合成，ss 加权用',
+  'MONITOR-MODEM':      '基带功耗/温度限制',
+  'MONITOR-CPU':        'CPU 频率温度限制'
+};
+
+</script>
+<script>
+/* ============================================================
+   KSU WebUI 桥接
+   ------------------------------------------------------------
+   SukiSU / KernelSU 的 ksu.exec 签名（三参数）：
+       ksu.exec(cmd, optionsJson, callbackFuncName)
+   第三个参数必须是【全局函数名字符串】。管理器内部执行：
+       webView.evaluateJavascript("...try{ ${callbackFunc}(code,out,err) }...")
+   即把名字直接拼进 JS 源码。传函数对象会 toString() 成
+   源码文本拼进去 -> 语法错误 -> 被 catch 吞掉 -> 回调永不触发。
+   ============================================================ */
+
+let cbSeq = 0;
+const KSU_READY = (typeof ksu !== 'undefined' && typeof ksu.exec === 'function');
+
+function logLine(msg, cls){
+  const el = document.getElementById('log');
+  const t = new Date().toLocaleTimeString('zh-CN',{hour12:false});
+  const div = document.createElement('div');
+  if (cls) div.className = cls;
+  div.textContent = `[${t}] ${msg}`;
+  // 先记下“新行插入前”是否已经在底部，再插入。
+  // 否则用户往上翻日志看旧内容时，会被自动滚到底部，没法读。
+  const atBottom = (el.scrollHeight - el.scrollTop - el.clientHeight) < 40;
+  el.appendChild(div);
+  if (atBottom) el.scrollTop = el.scrollHeight;
+  while (el.children.length > 200) {
+    const atBottom2 = (el.scrollHeight - el.scrollTop - el.clientHeight) < 40;
+    el.removeChild(el.firstChild);
+    if (atBottom2) el.scrollTop = el.scrollHeight;
+  }
+}
+function clearLog(){ document.getElementById('log').innerHTML = ''; }
+
+/* 核心：正确调用 ksu.exec，返回 Promise */
+function ksuExec(cmd, options, timeoutMs){
+  const LIMIT = timeoutMs || 60000;
+  return new Promise((resolve, reject) => {
+    if (!KSU_READY){
+      reject(new Error('ksu.exec 不可用（非 KSU WebUI 环境）'));
+      return;
+    }
+    const name = '__ksu_cb_' + Date.now() + '_' + (cbSeq++);
+    let settled = false;
+
+    const finish = (fn, arg) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { delete window[name]; } catch(e){ window[name] = undefined; }
+      fn(arg);
+    };
+
+    /* 回调必须挂在 window 上，且是普通函数 */
+    window[name] = function(errno, stdout, stderr){
+      finish(resolve, {
+        errno: Number(errno) || 0,
+        stdout: (stdout === undefined || stdout === null) ? '' : String(stdout),
+        stderr: (stderr === undefined || stderr === null) ? '' : String(stderr)
+      });
+    };
+
+    const timer = setTimeout(() => {
+      finish(reject, new Error('执行超时（' + Math.round(LIMIT/1000) + 's）: ' + cmd.slice(0, 60)));
+    }, LIMIT);
+
+    try {
+      ksu.exec(cmd, JSON.stringify(options || {}), name);
+    } catch (e){
+      finish(reject, e);
+    }
+  });
+}
+
+/* ========== 路径 ========== */
+const MODDIR = '/data/adb/modules/thermal_manager';
+const CTL = MODDIR + '/tools/thermalctl.sh';
+
+/* 单引号安全包裹 */
+function q(s){
+  return "'" + String(s).replace(/'/g, "'\\''") + "'";
+}
+
+/* 调用 thermalctl.sh，KSU exec 本身即 root shell，无需 su */
+async function ctl(args, timeoutMs){
+  const cmd = `sh ${q(CTL)} ${args}`;
+  logLine('$ ' + cmd);
+  const r = await ksuExec(cmd, null, timeoutMs);
+  if (r.stderr) logLine('stderr: ' + r.stderr.slice(0, 200), 'e');
+  if (r.stdout) logLine(r.stdout.trim().slice(0, 300), r.errno === 0 ? 's' : 'e');
+  return r;
+}
+
+/* ========== UI ========== */
+let autoTimer = null, autoOn = true;
+let curConf = '', curSec = '';
+
+function toast(msg, type){
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = 'toast show' + (type ? ' ' + type : '');
+  clearTimeout(t._tm);
+  t._tm = setTimeout(() => { t.className = 'toast'; }, 2400);
+  /* 同时走原生 toast，界面被遮挡也能看到 */
+  try { if (KSU_READY && ksu.toast) ksu.toast(msg); } catch(e){}
+}
+
+/* ========== 实时状态 ========== */
+async function refresh(manual){
+  const badge = document.getElementById('live-badge');
+  if (manual) badge.innerHTML = '<span class="dot off"></span>读取中';
+  try {
+    // runtime 要读十几个节点，设备忙时可能超 30s，单独给更长超时
+    const r = await ctl('runtime', 75000);
+    if (r.errno !== 0) throw new Error('errno=' + r.errno);
+    const line = r.stdout.trim().split('\n').filter(Boolean).pop();
+    if (!line) throw new Error('无输出');
+    const j = JSON.parse(line);
+
+    const setNum = (id, txt, cls) => {
+      const el = document.getElementById(id);
+      el.textContent = txt;
+      el.className = 'num' + (cls ? ' ' + cls : '');
+    };
+    const curA = Math.abs(j.current) / 1e6;
+
+    setNum('s-temp', (j.batt_temp/1000).toFixed(1) + '°C', j.batt_temp >= 43000 ? 'bad' : (j.batt_temp >= 40000 ? 'hot' : 'ok'));
+    setNum('s-cur', curA.toFixed(2) + 'A', curA > 3 ? 'ok' : 'hot');
+    setNum('s-ccc', (j.ccc/1e6).toFixed(2) + 'A');
+    setNum('s-soc', j.soc + '%');
+    setNum('s-iil', (j.iil/1e6).toFixed(2) + 'A', j.iil <= 1700000 ? 'bad' : 'ok');
+    setNum('s-ta', j.temp_aware, j.temp_aware >= 5 ? 'bad' : 'ok');
+
+    document.getElementById('s-sc').textContent = j.sconfig;
+    document.getElementById('s-ct').textContent = j.charger_therm ? (j.charger_therm/1000).toFixed(1) + '°C' : '--';
+    document.getElementById('s-st').textContent = j.status;
+    badge.innerHTML = '<span class="dot"></span>' + new Date().toLocaleTimeString('zh-CN',{hour12:false});
+  } catch(e){
+    badge.innerHTML = '<span class="dot err"></span>失败';
+    logLine('refresh 失败: ' + e.message, 'e');
+    if (manual) toast('状态读取失败: ' + e.message, 'err');
+  }
+}
+
+function toggleAuto(){
+  autoOn = !autoOn;
+  document.getElementById('btn-auto').textContent = '自动刷新 ' + (autoOn ? '开' : '关');
+  if (autoOn) startAuto();
+  else { clearInterval(autoTimer); autoTimer = null; }
+}
+function startAuto(){
+  clearInterval(autoTimer);
+  autoTimer = setInterval(() => { if (autoOn) refresh(false); }, 5000);
+}
+
+/* ========== 温度阈值 ========== */
+/* 语义：
+   CLOSE（不放开温度）：低于它才放开
+   OPEN （放开温度）  ：高于它才收回
+   区间 CLOSE~OPEN 为回差带
+   范围：CLOSE 25.0~45.0°C，OPEN 25.0~47.0°C，且 CLOSE < OPEN */
+function onSlide(which){
+  const el = document.getElementById('th-' + which);
+  const vv = document.getElementById('th-' + which + '-v');
+  vv.value = parseFloat(el.value).toFixed(1);
+  const o = parseFloat(document.getElementById('th-open').value);
+  const c = parseFloat(document.getElementById('th-close').value);
+  const badge = document.getElementById('th-badge');
+  const rng = document.getElementById('th-range');
+  if (c >= o){
+    badge.textContent = '不放开须小于放开';
+    badge.style.color = 'var(--err)';
+    if (rng){ rng.textContent = '非法：不放开温度必须小于放开温度'; rng.style.color = 'var(--err)'; }
+  } else {
+    badge.textContent = `${c.toFixed(1)}~${o.toFixed(1)}°C`;
+    badge.style.color = '';
+    if (rng){
+      rng.textContent = `< ${c.toFixed(1)}°C 放开全速充 · ${c.toFixed(1)}~${o.toFixed(1)}°C 保持 · > ${o.toFixed(1)}°C 收回`;
+      rng.style.color = 'var(--acc2)';
+    }
+  }
+}
+
+async function thReload(){
+  try {
+    const r = await ctl('thresh-get');
+    const line = r.stdout.trim().split('\n').filter(Boolean).pop() || '{}';
+    const j = JSON.parse(line);
+    const o = (j.open / 1000).toFixed(1);
+    const c = (j.close / 1000).toFixed(1);
+    document.getElementById('th-open').value = o;
+    document.getElementById('th-open-v').value = o;
+    document.getElementById('th-close').value = c;
+    document.getElementById('th-close-v').value = c;
+    onSlide('open');
+    toast(`当前：不放开 ${c}°C · 放开 ${o}°C`);
+  } catch(e){
+    toast('读取阈值失败: ' + e.message, 'err');
+  }
+}
+
+async function thSave(){
+  const o = parseFloat(document.getElementById('th-open').value);
+  const c = parseFloat(document.getElementById('th-close').value);
+  if (!(c < o)){ toast('不放开温度必须小于放开温度', 'err'); return; }
+  if (c < 25 || c > 45){ toast('不放开温度需在 25.0~45.0°C', 'err'); return; }
+  if (o < 25 || o > 47){ toast('放开温度需在 25.0~47.0°C', 'err'); return; }
+  const om = Math.round(o * 1000);
+  const cm = Math.round(c * 1000);
+  try {
+    const r = await ctl(`thresh-set ${om} ${cm}`);
+    if (r.stdout.includes('OK')){
+      // 不要重启守护！守护每轮（5 秒）都会重新读 threshold.conf，
+      // 改了配置下一轮自动生效。
+      // 早期版本在这里 daemon-stop + daemon-start，
+      // 把一个已经稳定运行几小时的守护杀掉，新启动的又因 cgroup 归属问题秒死，
+      // 表现为“一保存阈值就再也不自动放开”。
+      toast(`已保存：不放开 ${c}°C · 放开 ${o}°C（5 秒内生效）`, 'ok');
+    } else {
+      toast('保存失败: ' + (r.stderr || r.stdout).slice(0, 70), 'err');
+    }
+  } catch(e){ toast('保存异常: ' + e.message, 'err'); }
+  setTimeout(dmStatus, 1200);
+}
+
+/* ========== 帮助 ========== */
+function toggleHelp(){
+  const b = document.getElementById('help-body');
+  const btn = document.getElementById('help-btn');
+  const open = b.style.display !== 'none';
+  b.style.display = open ? 'none' : 'block';
+  btn.textContent = open ? '展开' : '收起';
+}
+
+function toggleDoc(){
+  const b = document.getElementById('doc-body');
+  const btn = document.getElementById('doc-btn');
+  const open = b.style.display !== 'none';
+  b.style.display = open ? 'none' : 'block';
+  btn.textContent = open ? '展开' : '收起';
+}
+
+/* ========== 快捷开关 ========== */
+async function setTA(v){
+  try {
+    const r = await ctl('tempaware ' + v);
+    toast(r.stdout.trim() || (v == 0 ? '已放开' : '已恢复'), r.errno === 0 ? 'ok' : 'err');
+  } catch(e){ toast('失败: ' + e.message, 'err'); }
+  setTimeout(() => refresh(true), 1500);
+}
+async function setSC(){
+  const v = document.getElementById('sc-sel').value;
+  try {
+    await ctl('sconfig ' + v);
+    toast('场景已切换 → ' + v, 'ok');
+  } catch(e){ toast('失败: ' + e.message, 'err'); }
+  setTimeout(() => refresh(true), 1800);
+}
+
+/* ========== temp_aware 守护 ========== */
+async function dmStatus(){
+  const badge = document.getElementById('dm-badge');
+  try {
+    const r = await ctl('daemon-status');
+    const line = r.stdout.trim().split('\n').filter(Boolean).pop() || '{}';
+    const j = JSON.parse(line);
+    if (j.running){
+      badge.innerHTML = '<span class="dot"></span>运行中 pid=' + j.pid;
+      toast('守护运行中，pid=' + j.pid + '，iil=' + (j.iil/1e6).toFixed(2) + 'A', 'ok');
+    } else {
+      badge.innerHTML = '<span class="dot off"></span>已停止';
+      toast('守护未运行，iil=' + (j.iil/1e6).toFixed(2) + 'A');
+    }
+    return j;
+  } catch(e){
+    badge.innerHTML = '<span class="dot err"></span>查询失败';
+    toast('查询失败: ' + e.message, 'err');
+    return { running: 0 };
+  }
+}
+
+async function dmStart(){
+  toast('启动中…');
+  try {
+    const r = await ctl('daemon-start');
+    const out = r.stdout.trim();
+    if (out.includes('STARTED') || out.includes('ALREADY_RUNNING')){
+      toast(out, 'ok');
+    } else {
+      toast('启动失败: ' + (r.stderr || out).slice(0, 70), 'err');
+    }
+  } catch(e){ toast('失败: ' + e.message, 'err'); }
+  setTimeout(dmStatus, 1200);
+  setTimeout(() => refresh(true), 2000);
+}
+
+async function dmStop(){
+  try {
+    const r = await ctl('daemon-stop');
+    toast(r.stdout.trim() === 'STOPPED' ? '守护已停止' : '守护本来就未运行', 'ok');
+  } catch(e){ toast('失败: ' + e.message, 'err'); }
+  setTimeout(dmStatus, 1000);
+}
+
+/* ========== 配置列表 ========== */
+async function loadConfs(){
+  try {
+    const r = await ctl('list');
+    const sel = document.getElementById('cfg-sel');
+    sel.innerHTML = '';
+    let n = 0;
+    r.stdout.trim().split('\n').forEach(line => {
+      const parts = line.split('|');
+      if (parts.length < 3) return;
+      const [name, size, typ] = parts;
+      if (!name.startsWith('thermal-')) return;
+      const o = document.createElement('option');
+      o.value = name;
+      o.textContent = name.replace('thermal-', '').replace('.conf', '') + `  (${typ}, ${size}B)`;
+      sel.appendChild(o);
+      n++;
+    });
+    document.getElementById('cfg-badge').textContent = n + ' 个';
+    if (n > 0){
+      const pref = 'thermal-per-normal.conf';
+      const idx = [...sel.options].findIndex(o => o.value === pref);
+      sel.selectedIndex = idx >= 0 ? idx : 0;
+      loadSections();
+    } else {
+      document.getElementById('sec-list').innerHTML = '<div class="empty">未读到配置，检查模块路径</div>';
+    }
+  } catch(e){
+    logLine('loadConfs 失败: ' + e.message, 'e');
+    toast('配置列表读取失败', 'err');
+  }
+}
+
+/* ========== 段列表 ========== */
+async function loadSections(){
+  curConf = document.getElementById('cfg-sel').value;
+  curSec = '';
+  document.getElementById('kv-body').innerHTML = '<div class="empty">请先选择配置段</div>';
+  document.getElementById('sec-badge').textContent = '未选择';
+  const box = document.getElementById('sec-list');
+  box.innerHTML = '<div class="empty">加载中…</div>';
+  try {
+    const r = await ctl('sections ' + q(curConf));
+    const secs = r.stdout.trim().split('\n').map(s => s.trim()).filter(Boolean);
+    if (!secs.length){ box.innerHTML = '<div class="empty">无段</div>'; return; }
+    box.innerHTML = '';
+    secs.forEach(s => {
+      const d = document.createElement('div');
+      d.className = 'sec-item';
+      d.textContent = s;
+      d.onclick = () => selectSec(s, d);
+      box.appendChild(d);
+    });
+  } catch(e){
+    box.innerHTML = '<div class="empty">加载失败: ' + e.message + '</div>';
+  }
+}
+
+/* ========== 段内容 ========== */
+async function selectSec(sec, el){
+  curSec = sec;
+  document.querySelectorAll('.sec-item').forEach(x => x.classList.remove('on'));
+  if (el) el.classList.add('on');
+  document.getElementById('sec-badge').textContent = sec;
+  const box = document.getElementById('kv-body');
+  box.innerHTML = '<div class="empty">加载中…</div>';
+  try {
+    const r = await ctl(`show ${q(curConf)} ${q(sec)}`);
+    renderKV(r.stdout);
+  } catch(e){
+    box.innerHTML = '<div class="empty">读取失败: ' + e.message + '</div>';
+  }
+}
+
+function renderKV(text){
+  const box = document.getElementById('kv-body');
+  const lines = text.split('\n').filter(l => l.trim());
+  if (!lines.length){ box.innerHTML = '<div class="empty">空段</div>'; return; }
+  box.innerHTML = '';
+
+  // 段说明横幅
+  const hint = sectionHint(curSec);
+  if (hint){
+    const hd = document.createElement('div');
+    hd.className = 'sec-hint';
+    hd.innerHTML = '<b>' + curSec + '</b>　' + hint;
+    box.appendChild(hd);
+  }
+
+  // 本段用到的 device（用于 target 单位判定）
+  let curDevice = '';
+  lines.forEach(l => {
+    const m = l.match(/^device[\t ]+(.+)$/);
+    if (m) curDevice = m[1].trim().split('+')[0];
+  });
+
+  lines.forEach(line => {
+    if (line.trimStart().startsWith('[')) return;
+    const m = line.match(/^([^\t ]+)[\t ]+(.*)$/);
+    if (!m) return;
+    const k = m[1], v = m[2].trim();
+
+    const wrap = document.createElement('div');
+    wrap.className = 'kv-edit';
+    const kn = document.createElement('span');
+    kn.className = 'kn';
+    kn.textContent = k;
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.value = v;
+    inp.dataset.orig = v;
+    const btn = document.createElement('button');
+    btn.className = 'sm';
+    btn.textContent = '存';
+    btn.onclick = () => saveKey(k, inp, btn);
+    wrap.append(kn, inp, btn);
+
+    // 右侧中文说明
+    const desc = document.createElement('div');
+    desc.className = 'kv-desc';
+    desc.innerHTML = fieldDesc(k, curDevice);
+    wrap.appendChild(desc);
+
+    box.appendChild(wrap);
+  });
+}
+
+/* 取字段说明 HTML */
+function fieldDesc(key, device){
+  const info = (typeof KEY_INFO !== 'undefined') ? KEY_INFO[key] : null;
+  if (!info){
+    return '自定义字段，无内置说明。改动前先备份。';
+  }
+  let html = info.t;
+  // target 的单位随 device 变，特殊处理
+  if (key === 'target' && device && typeof DEVICE_INFO !== 'undefined' && DEVICE_INFO[device]){
+    const d = DEVICE_INFO[device];
+    html += '<br>当前 device=<b>' + device + '</b>，单位 <span class="unit">' + d.u + '</span>：' + d.t;
+  } else if (info.u){
+    html += '<br><span class="unit">' + info.u + '</span>';
+  }
+  return html;
+}
+
+/* 取段用途说明 */
+function sectionHint(sec){
+  if (typeof SECTION_INFO === 'undefined' || !sec) return '';
+  for (const k in SECTION_INFO){
+    if (sec.toUpperCase().indexOf(k) >= 0) return SECTION_INFO[k];
+  }
+  return '';
+}
+
+async function saveKey(key, inp, btn){
+  const val = inp.value.trim();
+  if (val === inp.dataset.orig){ toast('未改动'); return; }
+  if (!val){ toast('值不能为空', 'err'); return; }
+  inp.disabled = true; btn.disabled = true;
+  try {
+    const r = await ctl(`set ${q(curConf)} ${q(curSec)} ${q(key)} ${q(val)}`);
+    if (r.stdout.includes('OK')){
+      inp.dataset.orig = val;
+      toast('已写入 ' + key, 'ok');
+    } else {
+      toast('写入失败: ' + (r.stderr || r.stdout).slice(0, 70), 'err');
+    }
+  } catch(e){
+    toast('写入异常: ' + e.message, 'err');
+  }
+  inp.disabled = false; btn.disabled = false;
+}
+
+/* ========== 操作 ========== */
+async function doBackup(){
+  try { const r = await ctl('backup'); toast(r.stdout.trim() || '备份完成', 'ok'); }
+  catch(e){ toast('失败: ' + e.message, 'err'); }
+}
+async function doRestore(){
+  if (!confirm('确认从备份还原全部配置？')) return;
+  try { const r = await ctl('restore'); toast(r.stdout.trim() || '已还原', 'ok'); loadConfs(); }
+  catch(e){ toast('失败: ' + e.message, 'err'); }
+}
+async function doVerify(){
+  toast('校验中…');
+  try {
+    const r = await ctl('verify');
+    const line = r.stdout.trim().split('\n').filter(Boolean).pop() || '';
+    toast(line, line.includes('BAD=0') ? 'ok' : 'err');
+  } catch(e){ toast('失败: ' + e.message, 'err'); }
+}
+async function doApply(){
+  toast('推送中…');
+  try {
+    const r = await ctl('apply');
+    const line = r.stdout.trim().split('\n').filter(Boolean).pop() || '已推送';
+    toast(line, 'ok');
+    setTimeout(() => refresh(true), 3000);
+  } catch(e){ toast('失败: ' + e.message, 'err'); }
+}
+
+/* ========== 安全区探测 ==========
+   env(safe-area-inset-top) 在 KSU WebView 里多数返回 0，
+   这里用探针元素读一次真实值；探不到就保持 CSS 里的兜底值。
+   另外拿 screen.availTop 与 innerHeight 差值做二次估算。 */
+function probeSafeArea(){
+  const root = document.documentElement;
+  let top = 0, bottom = 0;
+  try {
+    const p = document.createElement('div');
+    p.style.cssText = 'position:fixed;left:-999px;top:0;width:1px;height:1px;'+
+      'padding-top:env(safe-area-inset-top,0px);'+
+      'padding-bottom:env(safe-area-inset-bottom,0px);';
+    document.body.appendChild(p);
+    const cs = getComputedStyle(p);
+    top = parseFloat(cs.paddingTop) || 0;
+    bottom = parseFloat(cs.paddingBottom) || 0;
+    p.remove();
+  } catch(e){}
+  /* 探针为 0 时用屏幕可用区估算状态栏高度 */
+  if (top <= 0 && typeof screen.availTop === 'number' && screen.availTop > 0){
+    top = screen.availTop;
+  }
+  if (top > 0) root.style.setProperty('--sat', top + 'px');
+  if (bottom > 0) root.style.setProperty('--sab', bottom + 'px');
+  logLine('安全区 sat=' + (top || 'fallback') + ' sab=' + (bottom || 'fallback'), 's');
+}
+
+/* ========== 启动 ========== */
+(function init(){
+  document.getElementById('hdr').textContent = KSU_READY ? 'KSU 已连接' : '非 KSU 环境';
+  logLine(KSU_READY ? 'ksu.exec 就绪' : 'ksu.exec 不可用', KSU_READY ? 's' : 'e');
+  if (KSU_READY){
+    try {
+      /* 不调用 fullScreen，保留系统状态栏，方便随时看时间与电量 */
+      if (ksu.enableEdgeToEdge) ksu.enableEdgeToEdge(true);
+    } catch(e){}
+  }
+  probeSafeArea();
+  refresh(true);
+  loadConfs();
+  thReload();
+  dmStatus();
+  startAuto();
+})();
+</script>
+</body>
+</html>
